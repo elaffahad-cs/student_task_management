@@ -1,3 +1,4 @@
+
 """
 Commitment Index
 ----------------
@@ -21,6 +22,18 @@ class CommitmentResult(BaseModel):
     total_tasks: int
     completed_tasks: int
     overdue_tasks: int
+    color: str = Field(default="gray", description="Color for the UI: green/yellow/orange/red/gray.")
+
+
+def _color(score: float) -> str:
+    """Maps a score to a traffic-light color for the UI."""
+    if score >= 75:
+        return "green"
+    elif score >= 50:
+        return "yellow"
+    elif score >= 25:
+        return "orange"
+    return "red"
 
 
 def _grade(score: float) -> tuple[str, str]:
@@ -59,12 +72,13 @@ def calculate_commitment_index(
     if completed_tasks > total_tasks:
         raise ValueError("Completed tasks cannot exceed total tasks.")
 
-    # New user with no tasks → neutral perfect score
+    # No tasks yet → no score to show (never 100%)
     if total_tasks == 0:
         return CommitmentResult(
-            score=100.0,
-            grade="A",
-            label="New User",
+            score=0.0,
+            grade="-",
+            label="No tasks yet",
+            color="gray",
             total_tasks=0,
             completed_tasks=0,
             overdue_tasks=0,
@@ -82,6 +96,7 @@ def calculate_commitment_index(
         score=final_score,
         grade=grade,
         label=label,
+        color=_color(final_score),
         total_tasks=total_tasks,
         completed_tasks=completed_tasks,
         overdue_tasks=overdue_tasks,

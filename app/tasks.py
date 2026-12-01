@@ -1,6 +1,6 @@
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 
 """
@@ -18,6 +18,11 @@ from app.schemas import (
 )
 from ai.priority_engine import calculate_priority
 from ai.task_decomposer import decompose_academic_task
+from ai.gemini_decomposer import (
+    try_gemini_breakdown,
+    ALLOWED_FILE_TYPES,
+    MAX_FILE_BYTES,
+)
 from Supabase.client import supabase
 
 router = APIRouter()
@@ -250,5 +255,41 @@ async def preview_breakdown(
     body: BreakdownRequest,
     current: AuthenticatedUser = Depends(get_current_user),
 ):
+    # Gemini أولاً إذا كان مفعّلاً، وإلا المحلل المحلي كاحتياطي
+    result = try_gemini_breakdown(body.title, body.description or "")
+    if result is not None:
+        return {**result.model_dump(), "source": "gemini"}
     result = decompose_academic_task(body.title, body.description or "")
-    return result.model_dump()
+    return {**result.model_dump(), "source": "rules"}
+
+
+# ============================================================
+# BREAKDOWN FROM FILE  →  POST /api/v1/tasks/breakdown/file
+# Accepts multipart: file (PDF/PNG/JPG/WEBP, max 5MB), title, description.
+# Needs Gemini; without it the file cannot be read, so it returns 503.
+# ============================================================
+@router.post("/tasks/breakdown/file")
+async def preview_breakdown_file(
+    file: UploadFile = File(...),
+    title: str = Form(""),
+    description: str = Form(""),
+    current: AuthenticatedUser = Depends(get_current_user),
+):
+    if file.content_type not in ALLOWED_FILE_TYPES:
+        raise HTTPException(status_code=415, detail="Unsupported file type. Use PDF, PNG, JPG or WEBP.")
+
+    content = await file.read(MAX_FILE_BYTES + 1)
+    if len(content) > MAX_FILE_BYTES:
+        raise HTTPException(status_code=413, detail="File too large. Maximum size is 5 MB.")
+    if not content:
+        raise HTTPException(status_code=400, detail="Empty file.")
+
+    result = try_gemini_breakdown(
+        title or "مهمة من ملف",
+        description or "",
+        file_bytes=content,
+        mime_type=file.content_type,
+    )
+    if result is None:
+        raise HTTPException(status_code=503, detail="File analysis is unavailable right now.")
+    return {**result.model_dump(), "source": "gemini"}
